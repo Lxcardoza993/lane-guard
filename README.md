@@ -1,0 +1,76 @@
+# lane-guard
+
+双终端并行开发的所有权守卫。两个终端各是一个 Lane（A / B），各自声明可写范围；撞车时**拒绝并返回退出码 2**，而不是靠约定或运气。
+
+零依赖 Rust，单文件二进制，不监听端口、不起服务。状态只落在使用方仓库的 `.claude/lanes/` 和 `.claude/handoff/`。
+
+## 为什么需要它
+
+两个终端同时改一个仓库时，真正的破坏来自三件事：同一文件被两边写、同一 git index 被两边操作、同一份 live 配置被两边改。`lane-guard` 把这三条变成启动前的硬检查。
+
+## 安装
+
+```powershell
+cargo build --release
+Copy-Item target\release\lane-guard.exe C:\Users\li\.local\bin\
+```
+
+## 用法
+
+```powershell
+# 1. 声明本 Lane 的可写范围（撞车则拒绝，退出码 2）
+lane-guard --root <repo> claim --lane A --own "src/auth/**" --branch lane-a/auth
+
+# 只检查不落盘
+lane-guard --root <repo> check --lane B --own "src/db/**"
+
+# 看两个 Lane 当前声明
+lane-guard --root <repo> status
+
+# 2. 两个 Lane 都要写代码时，各自独立工作区
+lane-guard --root <repo> worktree --lane B --path <repo>-wt-b --branch lane-b/db
+
+# 3. 本 Lane 干完，写交接包（所有权不转移）
+lane-guard --root <repo> handoff --lane A --to B --task auth-login `
+  --commit <sha> --file "src/auth/login.rs" `
+  --verify-cmd "cargo test" --verify-exit 0 --release "src/auth/**"
+
+# 4. 对方确认接收，所有权此刻才转移
+lane-guard --root <repo> ack --lane B --handoff "<repo>\.claude\handoff\A-to-B-auth-login.md"
+
+# 5. 彻底收工
+lane-guard --root <repo> release --lane A
+```
+
+## 退出码
+
+| 码 | 含义 |
+|---|---|
+| 0 | 通过 |
+| 1 | 用法错误或 IO 错误 |
+| 2 | **撞车，拒绝执行** |
+
+## 撞车规则
+
+以下任一条命中即返回 2，并打印具体原因和改法：
+
+- 两边 `--own` 范围重叠（glob 交集判定，保守倾向报冲突）
+- 同一分支
+- 同一工作目录且双方都要写
+- 双方都声明为 config owner
+- 同一端口段
+
+## 关键设计
+
+- **原子性**：`claim` / `ack` / `release` 期间持有 `.claude/lanes/.lock`（`create_new` 独占创建），第二个终端同时操作会直接失败而不是竞态。锁在进程退出时自动清理。
+- **所有权转移只在 `ack` 发生**：`handoff` 只是写一份可读 Markdown 交接包；在对方 `ack` 之前，范围仍归原 Lane。
+- **重复 `ack` 被拒**：交接包状态从 `pending` 变 `acked` 后再次 `ack` 返回 1。
+- **glob 交集保守**：`src/*.rs` 与 `src/*.ts` 会被判定为可能重叠（宁可多问一句，不可漏掉真冲突）。
+
+## 测试
+
+```powershell
+cargo test
+```
+
+单元 60 + 端到端 11。端到端测试真实调用 git 与二进制，覆盖撞车拒绝、worktree 隔离、交接转移、重复确认、锁残留。

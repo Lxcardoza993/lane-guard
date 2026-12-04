@@ -1,0 +1,11 @@
+[package]
+name = "lane-guard"
+version = "0.1.0"
+edition = "2021"
+description = "Two-terminal lane ownership guard: claims, collision checks, worktree isolation, handoffs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 2
+strip = true
