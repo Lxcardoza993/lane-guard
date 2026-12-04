@@ -10,14 +10,39 @@
 
 ## 安装
 
-```powershell
+需要 Rust 工具链和 `git`。
+
+```sh
 cargo build --release
-Copy-Item target\release\lane-guard.exe C:\Users\li\.local\bin\
 ```
+
+产物在 `target/release/`：Linux/macOS 是 `lane-guard`，Windows 是 `lane-guard.exe`。把它放进 PATH：
+
+```sh
+# Linux / macOS
+install -m 755 target/release/lane-guard ~/.local/bin/
+
+# Windows (PowerShell)
+Copy-Item target\release\lane-guard.exe $HOME\.local\bin\
+```
+
+然后把仓库里的 `lane.md` 拷到 Claude Code 的命令目录：
+
+```sh
+# Linux / macOS
+cp lane.md ~/.claude/commands/
+
+# Windows (PowerShell)
+Copy-Item lane.md $HOME\.claude\commands\
+```
+
+之后在 Claude Code 里用 `/lane` 调用。
 
 ## 用法
 
-```powershell
+命令本身是 shell 无关的，路径和 glob 用引号包住即可。
+
+```sh
 # 1. 声明本 Lane 的可写范围（撞车则拒绝，退出码 2）
 lane-guard --root <repo> claim --lane A --own "src/auth/**" --branch lane-a/auth
 
@@ -31,12 +56,10 @@ lane-guard --root <repo> status
 lane-guard --root <repo> worktree --lane B --path <repo>-wt-b --branch lane-b/db
 
 # 3. 本 Lane 干完，写交接包（所有权不转移）
-lane-guard --root <repo> handoff --lane A --to B --task auth-login `
-  --commit <sha> --file "src/auth/login.rs" `
-  --verify-cmd "cargo test" --verify-exit 0 --release "src/auth/**"
+lane-guard --root <repo> handoff --lane A --to B --task auth-login --commit <sha> --file "src/auth/login.rs" --verify-cmd "cargo test" --verify-exit 0 --release "src/auth/**"
 
 # 4. 对方确认接收，所有权此刻才转移
-lane-guard --root <repo> ack --lane B --handoff "<repo>\.claude\handoff\A-to-B-auth-login.md"
+lane-guard --root <repo> ack --lane B --handoff "<repo>/.claude/handoff/A-to-B-auth-login.md"
 
 # 5. 彻底收工
 lane-guard --root <repo> release --lane A
@@ -82,8 +105,10 @@ lane-guard --root <repo> release --lane A
 
 ## 测试
 
-```powershell
+```sh
 cargo test
 ```
 
-单元 60 + 端到端 11。端到端测试真实调用 git 与二进制，覆盖撞车拒绝、worktree 隔离、交接转移、重复确认、锁残留。
+单元 60 + 端到端 14。端到端测试真实调用 git 与二进制，覆盖撞车拒绝、worktree 隔离、交接转移、重复确认、锁残留、声明真实性警告。
+
+CI 在 ubuntu / macos / windows 三平台各跑一遍（`.github/workflows/ci.yml`），并构建 release 产物上传为 artifact——**不上传 release 到 GitHub Releases**，那一步留给维护者手动决定。
