@@ -30,8 +30,21 @@ impl Conflict {
     }
 }
 
+/// Compare two paths for "same directory on disk".
+///
+/// Separators are normalized first, so a Windows-style path and its
+/// forward-slash form compare equal on every platform. Case is only ignored
+/// where the filesystem ignores it: on Linux `/repos/Demo` and `/repos/demo`
+/// are two different directories, and treating them as one would report a
+/// collision that cannot actually happen.
 fn same_path(a: &str, b: &str) -> bool {
-    a.replace('\\', "/").eq_ignore_ascii_case(&b.replace('\\', "/"))
+    let a = a.replace('\\', "/");
+    let b = b.replace('\\', "/");
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(&b)
+    } else {
+        a == b
+    }
 }
 
 pub fn conflicts(ours: &Manifest, theirs: &Manifest) -> Vec<Conflict> {
@@ -153,6 +166,42 @@ mod tests {
         a.own = vec!["src/auth/**".into()];
         let b = base("B");
         assert!(conflicts(&a, &b).is_empty());
+    }
+
+    #[test]
+    fn paths_differing_only_in_case_are_distinct_on_case_sensitive_filesystems() {
+        // On Linux /repos/Demo and /repos/demo are two different directories, so
+        // treating them as the same tree would report a collision that can't happen.
+        // Windows is case-insensitive, where they really are the same tree.
+        if cfg!(windows) {
+            return;
+        }
+        let mut a = Manifest::new("A", "/repos/Demo");
+        a.own = vec!["src/auth/**".into()];
+        a.worktree = Some("/wt/a".into());
+        a.branch = Some("lane-a".into());
+        let mut b = Manifest::new("B", "/repos/demo");
+        b.own = vec!["src/db/**".into()];
+        b.worktree = Some("/wt/b".into());
+        b.branch = Some("lane-b".into());
+        assert!(
+            !conflicts(&a, &b)
+                .iter()
+                .any(|c| matches!(c, Conflict::SharedTree { .. })),
+            "case-only difference must not be a shared-tree collision on Linux"
+        );
+    }
+
+    #[test]
+    fn paths_with_backslashes_still_compare_equal() {
+        // A Windows-style path and its forward-slash form name the same tree.
+        let mut a = Manifest::new("A", r"C:\repos\demo");
+        a.own = vec!["src/auth/**".into()];
+        let mut b = Manifest::new("B", "C:/repos/demo");
+        b.own = vec!["src/db/**".into()];
+        assert!(conflicts(&a, &b)
+            .iter()
+            .any(|c| matches!(c, Conflict::SharedTree { .. })));
     }
 
     #[test]
