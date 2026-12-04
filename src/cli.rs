@@ -8,6 +8,7 @@ use crate::handoff::{self, Handoff};
 use crate::manifest::Manifest;
 use crate::store::{self, Lock};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_ERROR: i32 = 1;
@@ -135,6 +136,34 @@ fn print_receipt(m: &Manifest) {
     println!("  任务数：{}", m.tasks.len());
 }
 
+/// Declared worktree/branch that don't actually exist make the whole manifest
+/// untrustworthy to the other terminal — say so loudly instead of staying silent.
+fn warn_if_declarations_are_unreal(root: &Path, m: &Manifest) {
+    if let Some(wt) = &m.worktree {
+        if !Path::new(wt).exists() {
+            eprintln!(
+                "警告：声明的工作区 {wt} 不存在——另一个终端可能因此不信任这份清单。先用 worktree 子命令创建，或去掉 --worktree。"
+            );
+        }
+    }
+    if let Some(branch) = &m.branch {
+        let probe = format!("refs/heads/{branch}");
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["rev-parse", "--verify", "--quiet", &probe])
+            .output();
+        match out {
+            Ok(o) if o.status.success() => {}
+            Ok(_) => eprintln!(
+                "警告：声明的分支 {branch} 在 {} 里不存在——先创建分支，或去掉 --branch。",
+                root.display()
+            ),
+            Err(_) => {}
+        }
+    }
+}
+
 fn cmd_claim(args: &Args, write: bool) -> i32 {
     let lane = match need_lane(args) {
         Ok(l) => l,
@@ -178,6 +207,7 @@ fn cmd_claim(args: &Args, write: bool) -> i32 {
             return fail(&e);
         }
         print_receipt(&ours);
+        warn_if_declarations_are_unreal(&root_path, &ours);
     } else {
         println!("Lane {lane} 检查通过，没有撞车。");
         print_receipt(&ours);

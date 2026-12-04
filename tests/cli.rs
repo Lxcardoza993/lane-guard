@@ -153,6 +153,59 @@ fn ack_twice_is_refused() {
 }
 
 #[test]
+fn claim_warns_when_the_declared_worktree_does_not_exist() {
+    let root = tmp("claim-missing-worktree");
+    let out = lane(
+        &root,
+        &["claim", "--lane", "A", "--own", "src/auth/**", "--branch", "lane-a", "--worktree", "/definitely/not/here"],
+    );
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert!(
+        out.stdout.contains("不存在") || out.stderr.contains("不存在"),
+        "应提示 worktree 路径不存在；stdout={} stderr={}",
+        out.stdout,
+        out.stderr
+    );
+}
+
+#[test]
+fn claim_does_not_warn_when_the_declared_worktree_exists() {
+    let root = tmp("claim-present-worktree");
+    let wt = root.join("wt-a");
+    std::fs::create_dir_all(&wt).unwrap();
+    let out = lane(
+        &root,
+        &["claim", "--lane", "A", "--own", "src/auth/**", "--branch", "lane-a", "--worktree", wt.to_str().unwrap()],
+    );
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert!(!out.stdout.contains("不存在"), "stdout: {}", out.stdout);
+}
+
+#[test]
+fn claim_warns_when_the_declared_branch_is_not_in_the_repo() {
+    let root = tmp("claim-missing-branch");
+    let git = |args: &[&str]| {
+        Command::new("git").arg("-C").arg(&root).args(args).output().unwrap()
+    };
+    git(&["init"]);
+    std::fs::write(root.join("README.md"), "seed\n").unwrap();
+    git(&["add", "."]);
+    git(&["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "init"]);
+
+    let out = lane(
+        &root,
+        &["claim", "--lane", "A", "--own", "src/auth/**", "--branch", "lane-a/never-created"],
+    );
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert!(
+        out.stdout.contains("不存在") || out.stderr.contains("不存在"),
+        "应提示分支不存在；stdout={} stderr={}",
+        out.stdout,
+        out.stderr
+    );
+}
+
+#[test]
 fn no_lock_file_is_left_behind_after_a_successful_claim() {
     let root = tmp("lock-clean");
     assert_eq!(lane(&root, &["claim", "--lane", "A", "--own", "src/**"]).code, 0);
