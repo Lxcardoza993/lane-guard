@@ -1,5 +1,6 @@
 pub mod cli;
 pub mod conflict;
+pub mod gate;
 pub mod git;
 pub mod glob;
 pub mod handoff;
