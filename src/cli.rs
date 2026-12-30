@@ -2,6 +2,7 @@
 //! 0 = ok, 1 = usage or IO error, 2 = lane conflict (refuse to proceed).
 
 use crate::conflict;
+use crate::gate;
 use crate::git;
 use crate::glob::normalize;
 use crate::handoff::{self, Handoff};
@@ -35,7 +36,12 @@ const VALUE_FLAGS: &[&str] = &[
     "--port-base",
     "--max-agents",
     "--mode",
+    "--base",
+    "--test-cmd",
+    "--out",
 ];
+
+const BOOL_FLAGS: &[&str] = &["--json"];
 
 struct Args {
     sub: String,
@@ -49,6 +55,11 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     while i < args.len() {
         let a = &args[i];
         if a.starts_with("--") {
+            if BOOL_FLAGS.contains(&a.as_str()) {
+                flags.push((a.clone(), "true".to_string()));
+                i += 1;
+                continue;
+            }
             if !VALUE_FLAGS.contains(&a.as_str()) {
                 return Err(format!("未知参数：{a}"));
             }
@@ -426,6 +437,35 @@ fn fail(msg: &str) -> i32 {
     EXIT_ERROR
 }
 
+fn cmd_gate(args: &Args) -> i32 {
+    let root = match need(args, "--root") {
+        Ok(r) => PathBuf::from(r),
+        Err(e) => return fail(&e),
+    };
+    let opts = gate::GateOptions {
+        root,
+        base: one(args, "--base"),
+        test_cmd: one(args, "--test-cmd"),
+        out_log: one(args, "--out").map(PathBuf::from),
+        json: one(args, "--json").is_some(),
+    };
+    match gate::run_gate(&opts) {
+        Ok(report) => {
+            if opts.json {
+                println!("{}", gate::format_json(&report));
+            } else {
+                print!("{}", gate::format_human(&report));
+            }
+            if report.passed {
+                EXIT_OK
+            } else {
+                EXIT_CONFLICT
+            }
+        }
+        Err(e) => fail(&e),
+    }
+}
+
 pub fn run(args: &[String]) -> i32 {
     if args.is_empty() {
         eprintln!("{}", usage());
@@ -450,6 +490,7 @@ pub fn run(args: &[String]) -> i32 {
         "handoff" => cmd_handoff(&parsed),
         "ack" => cmd_ack(&parsed),
         "worktree" => cmd_worktree(&parsed),
+        "gate" => cmd_gate(&parsed),
         other => {
             eprintln!("未知子命令：{other}\n\n{}", usage());
             EXIT_ERROR
@@ -468,7 +509,8 @@ pub fn usage() -> String {
     s.push_str("  release  释放本 Lane 的声明\n");
     s.push_str("  handoff  写交接包（所有权不转移）\n");
     s.push_str("  ack      确认接收交接包，所有权此刻才转移\n");
-    s.push_str("  worktree 为本 Lane 建独立 git 工作区\n\n");
+    s.push_str("  worktree 为本 Lane 建独立 git 工作区\n");
+    s.push_str("  gate     PR 前 4 项硬检测（改动清单/密钥/冲突分级/单测）\n\n");
     s.push_str("常用参数：--lane A|B  --own <glob>  --ro <glob>  --branch <名>  --worktree <路径>\n");
     s.push_str("交接参数：--to A|B  --task <id>  --commit <sha>  --file <路径>  --verify-cmd <命令>  --verify-exit <码>  --release <glob>\n");
     s
